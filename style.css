@@ -1061,10 +1061,10 @@ a.hero-link:hover { text-decoration: none; border-color: color-mix(in srgb, var(
 
 /* 모바일: 상단 바로가기는 한 줄 칩으로 */
 @media (max-width: 719px) {
-  .hero-links { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
-  .hero-links::-webkit-scrollbar { display: none; }
-  .hero-link { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px; }
-  .hl-text { display: inline-flex; align-items: baseline; }
-  .hl-text b { font-size: 12px; }
+  .hero-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .hero-link { flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; border-radius: 12px; }
+  .hl-ico { font-size: 14px; }
+  .hl-text { display: inline-flex; align-items: baseline; min-width: 0; }
+  .hl-text b { font-size: 11px; font-weight: 700; }
   .hl-text em { display: none; }
 }
