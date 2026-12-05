@@ -156,7 +156,7 @@ data['savedAt'] = now
 print(json.dumps({"id": "main", "data": data, "updated_at": now}, ensure_ascii=False))
 PY
 )
-    echo "$BODY" | grep -q '"error"' && { echo "$BODY"; exit 1; }
+    case "$BODY" in '{"error"'*) echo "$BODY"; exit 1 ;; esac
     curl -s -o /dev/null -w '{"status":%{http_code}}\n' -X POST "$URL/rest/v1/board_state" \
       -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
       -H "Content-Type: application/json" \
@@ -205,7 +205,7 @@ print(json.dumps({"id": "main", "data": data, "updated_at": now}, ensure_ascii=F
 print(json.dumps({"ok": True, "memoId": mid, "status": label, "result": memo.get('result') or '', "category": cat.get('id')}, ensure_ascii=False), file=sys.stderr)
 PY
 )
-    echo "$BODY" | grep -q '"error"' && { echo "$BODY"; exit 1; }
+    case "$BODY" in '{"error"'*) echo "$BODY"; exit 1 ;; esac
     curl -s -o /dev/null -w '{"status":%{http_code}}\n' -X POST "$URL/rest/v1/board_state" \
       -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
       -H "Content-Type: application/json" \
