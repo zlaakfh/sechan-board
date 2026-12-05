@@ -13,6 +13,7 @@
   };
   var FILTERS = [
     { id: "all", label: "전체" },
+    { id: "pinned", label: "⭐ 고정" },
     { id: "urgent", label: "긴급" },
     { id: "active", label: "진행중" },
     { id: "waiting", label: "대기·보관" },
@@ -21,6 +22,8 @@
   var WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
   var ui = { filter: "all", unlocked: false, view: "home", catId: null };
+  var homeUi = { todayOpen: false };
+  var memoTag = "obsidian";   // 새 메모에 붙는 태그: obsidian(생활 메모) | execute(클피 실행)
   var pinBuffer = "";
   var toastTimer = null;
 
@@ -350,6 +353,49 @@
     var done = list.filter(function (i) { return i.done; }).length;
     return { total: total, done: done, pct: total ? Math.round((done / total) * 100) : 0 };
   }
+  // 카테고리가 실제로 굴리는 체크 목록 — 할 일(todos)이 있으면 그것, 없으면 체크리스트.
+  function taskList(cat) {
+    if (cat && cat.todos && cat.todos.length) return { kind: "todos", items: cat.todos };
+    if (cat && cat.checklist && cat.checklist.length) return { kind: "checklist", items: cat.checklist };
+    return { kind: "todos", items: [] };
+  }
+  function isPinned(cat) { return !!(cat && cat.pinned); }
+  function categoryById(id) {
+    for (var i = 0; i < state.categories.length; i++) {
+      if (state.categories[i].id === id) return state.categories[i];
+    }
+    return null;
+  }
+  function sortPinnedFirst(list) {
+    return list.slice().sort(function (a, b) {
+      return (isPinned(a) ? 0 : 1) - (isPinned(b) ? 0 : 1);
+    });
+  }
+  // 미완료 항목만 — 고정 → 긴급 → 가까운 마감 → 원래 순서.
+  function openTasks() {
+    var items = [];
+    state.categories.forEach(function (cat, ci) {
+      if (cat.status === "done") return;
+      var t = taskList(cat);
+      var due = nextDeadlineFor(cat.id);
+      var dueDiff = due ? dday(due.date).diff : 9999;
+      t.items.forEach(function (it, idx) {
+        if (it.done) return;
+        items.push({
+          cat: cat, ci: ci, kind: t.kind, idx: idx, text: it.text || "",
+          pri: (isPinned(cat) ? 0 : 2) + (cat.urgent ? 0 : 1),
+          due: dueDiff
+        });
+      });
+    });
+    items.sort(function (a, b) {
+      if (a.pri !== b.pri) return a.pri - b.pri;
+      if (a.due !== b.due) return a.due - b.due;
+      if (a.ci !== b.ci) return a.ci - b.ci;
+      return a.idx - b.idx;
+    });
+    return items;
+  }
   function nextDeadlineFor(catId) {
     var list = state.deadlines
       .filter(function (d) { return d.cat === catId && dday(d.date).diff >= 0; })
@@ -358,6 +404,7 @@
   }
   function matchesFilter(cat, f) {
     if (f === "all") return true;
+    if (f === "pinned") return isPinned(cat);
     if (f === "urgent") return !!cat.urgent && cat.status !== "done";
     return cat.status === f;
   }
@@ -421,9 +468,51 @@
   }
 
   /* ---------- home ---------- */
-  function renderToday() {
+  function renderTodayLabel() {
     var d = new Date();
-    $("today-label").textContent = d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAY[d.getDay()] + "요일";
+    $("today-label").textContent = (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAY[d.getDay()] + "요일";
+  }
+
+  // 상단 요약: 흩어진 미완료 할 일을 한 곳에 모아 바로 체크하는 패널.
+  function renderTodayPanel() {
+    var host = $("today");
+    if (!host) return;
+    var items = openTasks();
+    var total = 0, done = 0;
+    state.categories.forEach(function (c) {
+      var t = taskList(c);
+      total += t.items.length;
+      done += t.items.filter(function (i) { return i.done; }).length;
+    });
+    var pct = total ? Math.round((done / total) * 100) : 0;
+    var LIMIT = 6;
+    var shown = homeUi.todayOpen ? items : items.slice(0, LIMIT);
+    var html = '<div class="today-head">' +
+      '<div class="today-title"><h2>✅ 지금 할 일</h2>' +
+      '<p class="today-sub">미완료 <b>' + items.length + '</b>개 · 완료 ' + done + '/' + total + ' (' + pct + '%)</p></div>';
+    if (items.length > LIMIT) {
+      html += '<button type="button" class="today-toggle" data-today-toggle>' +
+        (homeUi.todayOpen ? "접기" : "전체 " + items.length + "개") + '</button>';
+    }
+    html += '</div><div class="bar today-bar"><i style="width:' + pct + '%"></i></div>';
+    if (!items.length) {
+      html += '<p class="today-empty">미완료 할 일이 없습니다. 카테고리에서 새 할 일을 추가해 보세요 🎉</p>';
+    } else {
+      html += '<ul class="today-list">';
+      shown.forEach(function (it) {
+        var id = "t-" + it.cat.id + "-" + it.kind + "-" + it.idx;
+        html += '<li class="today-item">' +
+          '<input type="checkbox" id="' + id + '" data-qcat="' + esc(it.cat.id) + '" data-qkind="' + it.kind + '" data-qidx="' + it.idx + '">' +
+          '<label for="' + id + '"><span class="ti-text">' + esc(it.text) + '</span>' +
+          '<span class="ti-cat">' + esc((it.cat.emoji || "📁") + " " + it.cat.title) + (isPinned(it.cat) ? " ⭐" : "") + '</span></label>' +
+        '</li>';
+      });
+      html += '</ul>';
+      if (!homeUi.todayOpen && items.length > shown.length) {
+        html += '<p class="today-more-note">외 ' + (items.length - shown.length) + '개 더 있어요</p>';
+      }
+    }
+    host.innerHTML = html;
   }
 
   function renderDeadlines() {
@@ -450,8 +539,9 @@
   }
 
   function renderFilters() {
-    var counts = { all: state.categories.length, urgent: 0, active: 0, waiting: 0, done: 0 };
+    var counts = { all: state.categories.length, pinned: 0, urgent: 0, active: 0, waiting: 0, done: 0 };
     state.categories.forEach(function (c) {
+      if (isPinned(c)) counts.pinned++;
       if (c.urgent && c.status !== "done") counts.urgent++;
       if (counts[c.status] != null) counts[c.status]++;
     });
@@ -463,36 +553,56 @@
     $("filters").innerHTML = html;
   }
 
+  function quickChecksHTML(cat, n) {
+    var t = taskList(cat);
+    var picked = [];
+    for (var i = 0; i < t.items.length && picked.length < n; i++) {
+      if (!t.items[i].done) picked.push({ idx: i, text: t.items[i].text || "" });
+    }
+    if (!picked.length) {
+      return t.items.length ? '<p class="card-quick-done">할 일을 모두 마쳤어요 🎉</p>' : '';
+    }
+    var html = '<ul class="card-quick">';
+    picked.forEach(function (q) {
+      var id = "q-" + cat.id + "-" + t.kind + "-" + q.idx;
+      html += '<li><input type="checkbox" id="' + id + '" data-qcat="' + esc(cat.id) + '" data-qkind="' + t.kind + '" data-qidx="' + q.idx + '" aria-label="' + esc(q.text) + ' 완료">' +
+        '<label for="' + id + '">' + esc(q.text) + '</label></li>';
+    });
+    return html + '</ul>';
+  }
+
   function cardHTML(cat) {
     var p = progressOf(cat);
     var st = STATUS[cat.status] || STATUS.active;
     var due = nextDeadlineFor(cat.id);
+    var pinned = isPinned(cat);
     var tags = '<span class="tag ' + st.cls + '">' + st.label + '</span>';
     if (cat.urgent && cat.status !== "done") tags += '<span class="tag urgent">긴급</span>';
-    var footLeft = p.total ? "할 일 " + p.done + "/" + p.total : "할 일 없음";
+    if (pinned) tags += '<span class="tag pin">⭐ 고정</span>';
+    var t = taskList(cat);
+    var left = t.items.filter(function (i) { return !i.done; }).length;
+    var footLeft = t.items.length ? "남은 " + left + " / " + t.items.length : "할 일 없음";
     var footRight = due
       ? '<span class="card-due">' + shortDate(due.date) + " · " + dday(due.date).text + "</span>"
       : "메모 " + (cat.memos ? cat.memos.length : 0) + "개";
-    return '<button type="button" class="card" data-cat="' + esc(cat.id) + '">' +
+    return '<article class="card' + (pinned ? " pinned" : "") + '" data-cat="' + esc(cat.id) + '" role="button" tabindex="0" aria-label="' + esc(cat.title) + ' 열기">' +
       '<div class="card-top">' +
         '<span class="card-emoji">' + esc(cat.emoji || "📁") + '</span>' +
         '<div class="card-heading"><h3>' + esc(cat.title) + '</h3><div class="card-tags">' + tags + '</div></div>' +
+        '<button type="button" class="card-pin' + (pinned ? " on" : "") + '" data-pin="' + esc(cat.id) + '" aria-pressed="' + (pinned ? "true" : "false") + '" aria-label="' + esc(cat.title) + (pinned ? ' 고정 해제' : ' 위로 고정') + '" title="' + (pinned ? "고정 해제" : "위로 고정") + '">' + (pinned ? "★" : "☆") + '</button>' +
       '</div>' +
       '<p class="card-summary">' + esc(cat.summary || "") + '</p>' +
+      quickChecksHTML(cat, 2) +
       '<div class="card-progress">' +
         '<div class="card-progress-top"><span>진행률</span><strong>' + p.pct + '%</strong></div>' +
         '<div class="bar"><i style="width:' + p.pct + '%"></i></div>' +
       '</div>' +
       '<div class="card-foot"><span>' + footLeft + '</span>' + footRight + '</div>' +
-    '</button>';
+    '</article>';
   }
 
-  function renderHome() {
-    setView("home");
-    renderToday();
-    renderDeadlines();
-    renderFilters();
-    var list = state.categories.filter(function (c) { return matchesFilter(c, ui.filter); });
+  function renderCards() {
+    var list = sortPinnedFirst(state.categories.filter(function (c) { return matchesFilter(c, ui.filter); }));
     var host = $("cards");
     if (!list.length) {
       host.innerHTML = '<p class="empty">이 필터에 해당하는 카테고리가 없습니다.<br>오른쪽 위 <strong>+ 새 카테고리</strong>로 추가할 수 있어요.</p>';
@@ -501,10 +611,19 @@
     }
   }
 
+  function renderHome() {
+    setView("home");
+    renderTodayLabel();
+    renderTodayPanel();
+    renderDeadlines();
+    renderFilters();
+    renderCards();
+  }
+
   /* ---------- detail ---------- */
   function sectionReport(cat) {
     var r = cat.report || {};
-    var html = '<section class="section"><div class="section-head"><h2>📊 보고</h2></div>';
+    var html = '<section class="section" id="sec-report"><div class="section-head"><h2>📊 보고</h2></div>';
     if (r.intro) html += '<p class="section-sub" style="margin-top:0">' + esc(r.intro) + '</p>';
     if (r.table && r.table.rows && r.table.rows.length) {
       html += '<div class="table-scroll" style="margin-top:12px"><table class="report-table"><thead><tr>';
@@ -529,7 +648,7 @@
 
   function sectionProgress(cat) {
     var items = cat.progress || [];
-    var html = '<section class="section"><div class="section-head"><h2>🚩 진행상황</h2><span class="muted">' + items.length + '단계</span></div>';
+    var html = '<section class="section" id="sec-progress"><div class="section-head"><h2>🚩 진행상황</h2><span class="muted">' + items.length + '단계</span></div>';
     if (!items.length) {
       html += '<p class="muted-empty">아직 기록이 없습니다. 아래 입력창에서 [진행상황]을 골라 추가해 보세요.</p>';
     } else {
@@ -561,7 +680,7 @@
     var p = progressOf(cat);
     var same = (cat.todos && cat.todos.length) || !(cat.checklist && cat.checklist.length);
     var note = same ? "" : '<span class="muted">체크리스트 기준</span>';
-    return '<section class="section"><div class="section-head"><h2>📝 할 일</h2>' + note + '</div>' +
+    return '<section class="section" id="sec-todo"><div class="section-head"><h2>📝 할 일</h2>' + note + '</div>' +
       '<div class="todo-head"><div class="bar"><i style="width:' + p.pct + '%"></i></div><span class="pct">' + p.pct + '%</span></div>' +
       checkListHTML(cat.todos || [], "todos", "todo") +
       '</section>';
@@ -570,7 +689,7 @@
   function sectionChecklist(cat) {
     var items = cat.checklist || [];
     var done = items.filter(function (i) { return i.done; }).length;
-    return '<section class="section"><div class="section-head"><h2>✅ 체크리스트</h2><span class="muted">' + done + "/" + items.length + '</span></div>' +
+    return '<section class="section" id="sec-check"><div class="section-head"><h2>✅ 체크리스트</h2><span class="muted">' + done + "/" + items.length + '</span></div>' +
       checkListHTML(items, "checklist", "check") +
       '</section>';
   }
@@ -604,6 +723,13 @@
   function memoWho(m) {
     var w = String((m && m.who) || "").trim();
     return (w === "keulpi" || w === "클피") ? "keulpi" : "sechan";
+  }
+  // 메모 종류 표시 — 예전 메모(tag 없음)는 표시하지 않는다.
+  function memoTagChip(m) {
+    var t = m && m.tag;
+    if (t === "execute") return '<span class="memo-tag-chip execute">✈️ 실행 요청</span>';
+    if (t === "obsidian") return '<span class="memo-tag-chip obsidian">📝 생활 메모</span>';
+    return "";
   }
   function memoTime(m) {
     var t = m && m.at ? Date.parse(m.at) : NaN;
@@ -689,6 +815,7 @@
         (me ? "" : '<span class="memo-av" aria-hidden="true">클</span>') +
         '<div class="note-col"><p class="note-meta">' +
           '<span class="who">' + (me ? "세찬" : "클피") + '</span>' +
+          memoTagChip(m) +
           (it.t != null ? '<time datetime="' + esc(m.at) + '">' + clockLabel(it.t) + '</time>' : "") +
           (me ? '<button type="button" class="note-del" data-memo-del="' + it.i + '" aria-label="메모 삭제">삭제</button>' : "") +
         '</p><div class="bubble">' + memoText(m.text) + '</div></div></li>';
@@ -698,8 +825,10 @@
 
   function sectionMemos(cat) {
     var items = cat.memos || [];
-    return '<section class="section" id="memo-section">' +
-      '<div class="section-head"><h2>💬 메모</h2><span class="muted">' + items.length + '개</span></div>' +
+    var pending = items.filter(function (m) { return m && m.tag === "execute"; }).length;
+    return '<section class="section" id="sec-memo">' +
+      '<div class="section-head"><h2>💬 메모</h2><span class="muted">' + items.length + '개' + (pending ? " · ✈️ " + pending : "") + '</span></div>' +
+      '<p class="memo-hint"><b>📝 생활 메모</b>는 밤마다 옵시디언 DB로 정리되고, <b>✈️ 실행 요청</b>은 클피가 처리할 일로 모아 봅니다. 톡방에 ✈️를 보내면 바로 확인해요.</p>' +
       '<div id="memo-body">' + memoListHTML(cat) + '</div>' +
       '</section>';
   }
@@ -709,7 +838,7 @@
     if (!cat) return;
     resetMemoDelete();
     var body = $("memo-body");
-    var sec = $("memo-section");
+    var sec = $("sec-memo");
     if (!body || !sec) return;
     body.innerHTML = memoListHTML(cat);
     var cnt = sec.querySelector(".section-head .muted");
@@ -788,7 +917,7 @@
     if (!(cat.id === "ielts" || cat.wrongNotes)) return "";
     var n = wrongNotesOf(cat);
     var tab = noteTabOf();
-    return '<section class="section"><div class="section-head"><h2>🗂️ 오답노트</h2>' +
+    return '<section class="section" id="sec-notes"><div class="section-head"><h2>🗂️ 오답노트</h2>' +
       '<span class="muted" id="note-count">' + noteCountText(n) + '</span></div>' +
       '<div class="note-tabs" id="note-tabs" role="tablist" aria-label="오답노트 종류">' +
         noteTabHTML("sentences", "✍️ 틀린 문장", n.sentences, tab) +
@@ -860,7 +989,7 @@
     var d = dashOf(cat);
     if (!d) return "";
     var meta = d.period || (d.updatedAt ? d.updatedAt + " 갱신" : "");
-    var html = '<section class="section dash"><div class="section-head"><h2>💸 가계부 대시보드</h2>' +
+    var html = '<section class="section dash" id="sec-dash"><div class="section-head"><h2>💸 가계부 대시보드</h2>' +
       (meta ? '<span class="muted">' + esc(meta) + '</span>' : '') + '</div>';
 
     if (Array.isArray(d.cards) && d.cards.length) {
@@ -1092,7 +1221,7 @@
   function sectionCharts(cat) {
     if (!cat.hasCharts) return "";
     var c = chartState();
-    var html = '<section class="section"><div class="section-head"><h2>📈 주가 · 수익률 추이</h2><span class="muted">매일 1포인트 기록</span></div>';
+    var html = '<section class="section" id="sec-charts"><div class="section-head"><h2>📈 주가 · 수익률 추이</h2><span class="muted">매일 1포인트 기록</span></div>';
     if (!c) return html + '<p class="muted-empty">아직 기록된 시세가 없습니다.</p></section>';
     html += '<div class="stock-tabs" id="stock-tabs" role="tablist" aria-label="종목 선택">';
     c.keys.forEach(function (k) {
@@ -1303,7 +1432,7 @@
   function sectionArchive(cat) {
     var total = (cat.progress || []).length;
     var title = cat.archiveTitle || "🗂️ 날짜별 브리핑 · 긴급속보";
-    var html = '<section class="section"><div class="section-head"><h2>' + esc(title) + '</h2><span class="muted">' + total + '건</span></div>';
+    var html = '<section class="section" id="sec-archive"><div class="section-head"><h2>' + esc(title) + '</h2><span class="muted">' + total + '건</span></div>';
     if (!total) return html + '<p class="muted-empty">아직 쌓인 브리핑이 없습니다.</p></section>';
     html += '<div class="archive">';
     archiveGroups(cat).forEach(function (g) {
@@ -1336,11 +1465,35 @@
     Object.keys(STATUS).forEach(function (k) {
       opts += '<option value="' + k + '"' + (cat.status === k ? " selected" : "") + '>' + STATUS[k].label + '</option>';
     });
+    var pinned = isPinned(cat);
+    var todoList = taskList(cat);
+    var todoLeft = todoList.items.filter(function (i) { return !i.done; }).length;
+    var chk = cat.checklist || [];
+    var notes = wrongNotesOf(cat);
+    var nav = [];
+    nav.push({ id: "sec-report", label: "📊 보고" });
+    if (dashOf(cat)) nav.push({ id: "sec-dash", label: "💸 가계부" });
+    if (cat.id === "ielts" || cat.wrongNotes) nav.push({ id: "sec-notes", label: "🗂️ 오답노트", count: (notes.sentences.length + notes.words.length) });
+    if (cat.hasCharts) nav.push({ id: "sec-charts", label: "📈 주가" });
+    if (cat.archive) nav.push({ id: "sec-archive", label: "🗂️ 브리핑", count: (cat.progress || []).length });
+    else nav.push({ id: "sec-progress", label: "🚩 진행상황", count: (cat.progress || []).length });
+    nav.push({ id: "sec-todo", label: "📝 할 일", count: todoLeft + "/" + todoList.items.length });
+    nav.push({ id: "sec-check", label: "✅ 체크리스트", count: chk.filter(function (i) { return i.done; }).length + "/" + chk.length });
+    nav.push({ id: "sec-memo", label: "💬 메모", count: (cat.memos || []).length });
+    var navHTML = '<nav class="section-nav" id="section-nav" aria-label="섹션 바로가기">' +
+      nav.map(function (n) {
+        return '<button type="button" class="sec-chip" data-sec="' + n.id + '">' + n.label +
+          (n.count != null ? '<span>' + n.count + '</span>' : "") + '</button>';
+      }).join("") + '</nav>';
     var html = '<div class="detail-head">' +
       '<button type="button" class="back-btn" id="btn-back" aria-label="목록으로">←</button>' +
       '<div class="detail-title"><h1>' + esc(cat.emoji || "📁") + ' ' + esc(cat.title) + '</h1><p>' + esc(cat.summary || "") + '</p></div>' +
-      '<div class="detail-status"><select class="status-select" id="detail-status" aria-label="상태 변경">' + opts + '</select></div>' +
+      '<div class="detail-actions">' +
+        '<button type="button" class="pin-btn' + (pinned ? " on" : "") + '" id="btn-detail-pin" aria-pressed="' + (pinned ? "true" : "false") + '" title="' + (pinned ? "고정 해제" : "이 프로젝트를 위로 고정") + '">' + (pinned ? "★ 고정됨" : "☆ 고정") + '</button>' +
+        '<select class="status-select" id="detail-status" aria-label="상태 변경">' + opts + '</select>' +
       '</div>' +
+      '</div>' +
+      navHTML +
       '<div class="detail-wrap">' +
         '<div class="detail-col">' + sectionReport(cat) + sectionDashboard(cat) + sectionWrongNotes(cat) +
           sectionCharts(cat) +
@@ -1352,6 +1505,18 @@
     drawDashMonth();
 
     $("btn-back").addEventListener("click", goBack);
+    $("btn-detail-pin").addEventListener("click", function () {
+      cat.pinned = !isPinned(cat);
+      save();
+      toast(cat.pinned ? "⭐ 위로 고정했어요" : "고정을 풀었어요");
+      renderDetail();
+    });
+    $("section-nav").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-sec]");
+      if (!b) return;
+      var el = $(b.getAttribute("data-sec"));
+      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     $("detail-status").addEventListener("change", function (e) {
       cat.status = e.target.value;
       save();
@@ -1381,6 +1546,7 @@
     $("detail-view").hidden = v !== "detail";
     $("composer").hidden = v !== "detail";
     $("app").classList.toggle("in-detail", v === "detail");
+    syncComposerMode();
     if (changed) window.scrollTo(0, 0);
   }
   function openCat(id) {
@@ -1418,7 +1584,8 @@
         id: "m" + now.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
         text: text,
         at: now.toISOString(),
-        who: "sechan"
+        who: "sechan",
+        tag: (memoTag === "execute" ? "execute" : "obsidian")
       });
     } else if (kind === "todo") {
       cat.todos.push({ text: text, done: false });
@@ -1428,9 +1595,13 @@
       cat.progress.push({ date: stamp(), text: text });
     }
     save();
-    if (kind === "memo") refreshMemos(cat, true);
-    else renderDetail();
-    toast("추가했어요");
+    if (kind === "memo") {
+      refreshMemos(cat, true);
+      toast(memoTag === "execute" ? "✈️ 실행 요청으로 남겼어요" : "📝 생활 메모로 남겼어요");
+    } else {
+      renderDetail();
+      toast("추가했어요");
+    }
   }
 
   /* ---------- modals ---------- */
@@ -1495,6 +1666,35 @@
   }
 
   /* ---------- init ---------- */
+  // 메모를 고를 때만 '생활 메모 / 실행 요청' 토글을 띄운다.
+  function syncComposerMode() {
+    var isMemo = $("composer-type").value === "memo";
+    var tags = $("memo-tags");
+    if (tags) tags.hidden = !isMemo;
+    document.getElementById("app").classList.toggle("tags-on", isMemo && !$("composer").hidden);
+    var btns = document.querySelectorAll("#memo-tags [data-memo-tag]");
+    Array.prototype.forEach.call(btns, function (b) {
+      b.classList.toggle("on", b.getAttribute("data-memo-tag") === memoTag);
+    });
+    $("composer-input").placeholder = isMemo
+      ? (memoTag === "execute" ? "클피에게 시킬 일을 적어 주세요…" : "생활 메모 — 옵시디언에 정리될 내용…")
+      : "내용을 입력하고 추가를 눌러 주세요";
+  }
+
+  // 요약·카드에서 체크한 항목을 원래 카테고리 데이터에 그대로 기록하고 서버로 보낸다.
+  function toggleQuick(box) {
+    var cat = categoryById(box.getAttribute("data-qcat"));
+    var kind = box.getAttribute("data-qkind");
+    var idx = parseInt(box.getAttribute("data-qidx"), 10);
+    var list = cat && cat[kind];
+    if (!list || !list[idx]) return;
+    list[idx].done = !!box.checked;
+    save();
+    renderTodayPanel();
+    renderCards();
+    toast(box.checked ? "완료로 표시했어요" : "다시 할 일로 되돌렸어요");
+  }
+
   function bind() {
     $("keypad").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-key]");
@@ -1551,9 +1751,52 @@
       var b = e.target.closest("[data-cat]");
       if (b) openCat(b.getAttribute("data-cat"));
     });
+    // 카드: 고정 별·빠른 체크는 카드 열기와 분리한다.
     $("cards").addEventListener("click", function (e) {
+      var pin = e.target.closest("[data-pin]");
+      if (pin) {
+        var pc = categoryById(pin.getAttribute("data-pin"));
+        if (!pc) return;
+        pc.pinned = !isPinned(pc);
+        save();
+        toast(pc.pinned ? "⭐ " + pc.title + " 고정" : "고정을 풀었어요");
+        renderFilters();
+        renderCards();
+        return;
+      }
+      if (e.target.closest(".card-quick") || e.target.closest("button")) return;
       var b = e.target.closest("[data-cat]");
       if (b) openCat(b.getAttribute("data-cat"));
+    });
+    $("cards").addEventListener("change", function (e) {
+      var box = e.target.closest("input[data-qcat]");
+      if (box) toggleQuick(box);
+    });
+    $("cards").addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      var card = e.target.closest(".card");
+      if (!card || e.target !== card) return;
+      e.preventDefault();
+      openCat(card.getAttribute("data-cat"));
+    });
+
+    // 상단 요약: 펼치기 / 바로 체크
+    $("today").addEventListener("click", function (e) {
+      var t = e.target.closest("[data-today-toggle]");
+      if (t) {
+        homeUi.todayOpen = !homeUi.todayOpen;
+        renderTodayPanel();
+      }
+    });
+    $("today").addEventListener("change", function (e) {
+      var box = e.target.closest("input[data-qcat]");
+      if (box) toggleQuick(box);
+    });
+    $("hero").addEventListener("click", function (e) {
+      var j = e.target.closest("[data-jump]");
+      if (!j) return;
+      var el = $(j.getAttribute("data-jump"));
+      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
     });
 
     // 종목 탭·가격/수익률 토글 (상세 화면은 다시 그려져도 이 컨테이너는 유지됨)
@@ -1628,12 +1871,15 @@
       syncKeyboardGap();
     }
 
-    function syncComposerHint() {
-      var t = $("composer-type").value;
-      $("composer-input").placeholder = t === "memo" ? "메모 남기기…" : "내용을 입력하고 추가를 눌러 주세요";
-    }
-    $("composer-type").addEventListener("change", syncComposerHint);
-    syncComposerHint();
+    $("memo-tags").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-memo-tag]");
+      if (!b) return;
+      memoTag = b.getAttribute("data-memo-tag") === "execute" ? "execute" : "obsidian";
+      syncComposerMode();
+      $("composer-input").focus();
+    });
+    $("composer-type").addEventListener("change", syncComposerMode);
+    syncComposerMode();
 
     $("composer").addEventListener("submit", function (e) {
       e.preventDefault();
