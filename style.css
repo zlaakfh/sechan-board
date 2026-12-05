@@ -1038,9 +1038,10 @@ a.hero-link:hover { text-decoration: none; border-color: color-mix(in srgb, var(
   background: var(--surface-2); color: var(--text-2);
   font-size: 12px; font-weight: 700;
 }
-.mt-btn em { font-style: normal; font-size: 10px; font-weight: 650; color: var(--text-3); }
+.mt-btn em { margin-left: 4px; font-style: normal; font-size: 10px; font-weight: 650; color: var(--text-3); opacity: .85; }
+.mt-btn em::before { content: "·"; margin-right: 3px; color: var(--text-3); }
 .mt-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
-.mt-btn.on em { color: var(--accent-ink); opacity: .8; }
+.mt-btn.on em { color: var(--accent-ink); opacity: .62; }
 .mt-btn[data-memo-tag="execute"].on { background: var(--amber-soft); border-color: var(--amber); color: var(--amber); }
 #app.tags-on .wrap { padding-bottom: calc(152px + env(safe-area-inset-bottom, 0px)); }
 

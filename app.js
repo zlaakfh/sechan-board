@@ -842,7 +842,11 @@
     if (!body || !sec) return;
     body.innerHTML = memoListHTML(cat);
     var cnt = sec.querySelector(".section-head .muted");
-    if (cnt) cnt.textContent = (cat.memos || []).length + "개";
+    if (cnt) {
+      var memos = cat.memos || [];
+      var pending = memos.filter(function (m) { return m && m.tag === "execute"; }).length;
+      cnt.textContent = memos.length + "개" + (pending ? " · ✈️ " + pending : "");
+    }
     if (!scrollToNew) return;
     var notes = body.querySelectorAll(".note");
     var last = notes[notes.length - 1];
@@ -1764,7 +1768,7 @@
         renderCards();
         return;
       }
-      if (e.target.closest(".card-quick") || e.target.closest("button")) return;
+      if (e.target.closest("input, label, button")) return;
       var b = e.target.closest("[data-cat]");
       if (b) openCat(b.getAttribute("data-cat"));
     });
