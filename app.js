@@ -22,7 +22,23 @@
   var WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
   var ui = { filter: "all", unlocked: false, view: "home", catId: null };
-  var homeUi = { todayOpen: false };
+  var homeUi = { todayOpen: false, drawerOpen: false };
+  var MAX_PINS = 3;
+  // ✈️ 실행 요청 상태 — 데이터에는 한국어로 저장하고, 예전 메모(상태 없음)는 '대기'로 본다.
+  var EXEC_STATUS = {
+    "대기": { cls: "wait", label: "대기" },
+    "진행": { cls: "run", label: "진행" },
+    "완료": { cls: "done", label: "완료" },
+    "실패": { cls: "fail", label: "실패" },
+    wait: { cls: "wait", label: "대기" },
+    pending: { cls: "wait", label: "대기" },
+    run: { cls: "run", label: "진행" },
+    running: { cls: "run", label: "진행" },
+    progress: { cls: "run", label: "진행" },
+    done: { cls: "done", label: "완료" },
+    fail: { cls: "fail", label: "실패" },
+    failed: { cls: "fail", label: "실패" }
+  };
   var memoTag = "obsidian";   // 새 메모에 붙는 태그: obsidian(생활 메모) | execute(클피 실행)
   var pinBuffer = "";
   var toastTimer = null;
@@ -360,6 +376,29 @@
     return { kind: "todos", items: [] };
   }
   function isPinned(cat) { return !!(cat && cat.pinned); }
+  // AI가 쌓아 두는 브리핑·뉴스(archive)는 '내가 지금 할 행동'과 섞지 않도록 홈에서 분리한다.
+  function isArchive(cat) { return !!(cat && cat.archive); }
+  function visibleCats() { return state.categories.filter(function (c) { return !isArchive(c); }); }
+  function pinnedCats() { return state.categories.filter(isPinned).slice(0, MAX_PINS); }
+  function execStatusOf(m) {
+    if (!m || m.tag !== "execute") return null;
+    return EXEC_STATUS[m.status] || EXEC_STATUS["대기"];
+  }
+  function execOpen(m) {
+    var st = execStatusOf(m);
+    return !!st && (st.label === "대기" || st.label === "진행");
+  }
+  // 고정은 3개까지 — 넘으면 저장하지 않고 안내만 한다(데이터 구조는 그대로).
+  function setPin(cat, on) {
+    if (!cat) return false;
+    if (on && !isPinned(cat) && pinnedCats().length >= MAX_PINS) {
+      toast("⭐는 3개까지예요 — 다른 곳의 별을 하나 먼저 빼 주세요");
+      return false;
+    }
+    cat.pinned = !!on;
+    save();
+    return true;
+  }
   function categoryById(id) {
     for (var i = 0; i < state.categories.length; i++) {
       if (state.categories[i].id === id) return state.categories[i];
@@ -375,7 +414,7 @@
   function openTasks() {
     var items = [];
     state.categories.forEach(function (cat, ci) {
-      if (cat.status === "done") return;
+      if (cat.status === "done" || isArchive(cat)) return;
       var t = taskList(cat);
       var due = nextDeadlineFor(cat.id);
       var dueDiff = due ? dday(due.date).diff : 9999;
@@ -473,44 +512,155 @@
     $("today-label").textContent = (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAY[d.getDay()] + "요일";
   }
 
-  // 상단 요약: 흩어진 미완료 할 일을 한 곳에 모아 바로 체크하는 패널.
+  function taskKey(it) { return it.cat.id + "|" + it.kind + "|" + it.idx; }
+
+  // 지금 할 일 = 내가 ⭐로 고른 곳(최대 3개)의 미완료만 크게. 나머지는 기본 접힘.
   function renderTodayPanel() {
     var host = $("today");
     if (!host) return;
     var items = openTasks();
+    var pins = pinnedCats();
+    var pinIds = {};
+    pins.forEach(function (c) { pinIds[c.id] = true; });
+    var pinTasks = items.filter(function (it) { return pinIds[it.cat.id]; });
+    var shown = pinTasks.slice(0, 3);
+    var shownKeys = {};
+    shown.forEach(function (it) { shownKeys[taskKey(it)] = true; });
+    var rest = items.filter(function (it) { return !shownKeys[taskKey(it)]; });
+
     var total = 0, done = 0;
     state.categories.forEach(function (c) {
+      if (isArchive(c)) return;
       var t = taskList(c);
       total += t.items.length;
       done += t.items.filter(function (i) { return i.done; }).length;
     });
     var pct = total ? Math.round((done / total) * 100) : 0;
-    var LIMIT = 6;
-    var shown = homeUi.todayOpen ? items : items.slice(0, LIMIT);
+
+    var sub = pins.length
+      ? "⭐ 고른 곳 <b>" + pins.length + "</b> / 3 · 오늘 할 일 <b>" + pinTasks.length + "</b>개 · 나머지 <b>" + rest.length + "</b>개는 접힘"
+      : "⭐ 아직 고른 곳이 없어요 · 남은 할 일 <b>" + items.length + "</b>개";
+
     var html = '<div class="today-head">' +
-      '<div class="today-title"><h2>✅ 지금 할 일</h2>' +
-      '<p class="today-sub">미완료 <b>' + items.length + '</b>개 · 완료 ' + done + '/' + total + ' (' + pct + '%)</p></div>';
-    if (items.length > LIMIT) {
-      html += '<button type="button" class="today-toggle" data-today-toggle>' +
-        (homeUi.todayOpen ? "접기" : "전체 " + items.length + "개") + '</button>';
-    }
-    html += '</div><div class="bar today-bar"><i style="width:' + pct + '%"></i></div>';
-    if (!items.length) {
-      html += '<p class="today-empty">미완료 할 일이 없습니다. 카테고리에서 새 할 일을 추가해 보세요 🎉</p>';
+      '<div class="today-title"><h2>⭐ 지금 할 일</h2><p class="today-sub">' + sub + '</p></div>' +
+      (pins.length ? '<span class="pin-meter" title="⭐ 고정 ' + pins.length + '/3">' +
+        new Array(MAX_PINS + 1).join("★").slice(0, pins.length) + new Array(MAX_PINS + 1).join("☆").slice(0, MAX_PINS - pins.length) + '</span>' : '') +
+      '</div>';
+    html += '<div class="bar today-bar"><i style="width:' + pct + '%"></i></div>';
+
+    if (!pins.length) {
+      html += '<div class="today-guide"><p>아래 카테고리 카드의 <b>☆</b>를 눌러 오늘 할 곳을 <b>3개까지</b> 골라 두세요. 고른 곳의 할 일만 여기 크게 뜨고, 나머지는 접혀서 부담을 줄입니다.</p>' +
+        (items.length ? '<p class="today-guide-rest">지금 남은 할 일은 모두 <b>' + items.length + '</b>개예요.</p>' : '') + '</div>';
+    } else if (!pinTasks.length) {
+      html += '<p class="today-empty">⭐ 고른 곳에는 남은 할 일이 없어요. 다른 카테고리에 ☆를 눌러 보세요 🎉</p>';
     } else {
-      html += '<ul class="today-list">';
+      html += '<ul class="today-list primary">';
       shown.forEach(function (it) {
         var id = "t-" + it.cat.id + "-" + it.kind + "-" + it.idx;
         html += '<li class="today-item">' +
           '<input type="checkbox" id="' + id + '" data-qcat="' + esc(it.cat.id) + '" data-qkind="' + it.kind + '" data-qidx="' + it.idx + '">' +
           '<label for="' + id + '"><span class="ti-text">' + esc(it.text) + '</span>' +
-          '<span class="ti-cat">' + esc((it.cat.emoji || "📁") + " " + it.cat.title) + (isPinned(it.cat) ? " ⭐" : "") + '</span></label>' +
+          '<span class="ti-cat">' + esc((it.cat.emoji || "📁") + " " + it.cat.title) + ' ⭐</span></label>' +
         '</li>';
       });
       html += '</ul>';
-      if (!homeUi.todayOpen && items.length > shown.length) {
-        html += '<p class="today-more-note">외 ' + (items.length - shown.length) + '개 더 있어요</p>';
+      var hiddenPinned = pinTasks.length - shown.length;
+      if (hiddenPinned > 0) {
+        html += '<p class="today-more-note">⭐ 고른 곳에 ' + hiddenPinned + '개 더 — 카테고리를 열어 확인</p>';
       }
+      if (pins.length < MAX_PINS) {
+        html += '<p class="today-pin-hint">아래 카드에서 ☆를 눌러 ' + (MAX_PINS - pins.length) + '곳 더 고를 수 있어요</p>';
+      }
+    }
+
+    if (rest.length) {
+      html += '<button type="button" class="rest-toggle" data-today-toggle aria-expanded="' + (homeUi.todayOpen ? "true" : "false") + '">' +
+        (homeUi.todayOpen ? '나머지 ' + rest.length + '개 접기 ▴' : '나머지 할 일 ' + rest.length + '개 보기 ▾') + '</button>';
+      if (homeUi.todayOpen) {
+        html += '<ul class="today-list rest">';
+        rest.forEach(function (it) {
+          var id = "t-" + it.cat.id + "-" + it.kind + "-" + it.idx;
+          html += '<li class="today-item">' +
+            '<input type="checkbox" id="' + id + '" data-qcat="' + esc(it.cat.id) + '" data-qkind="' + it.kind + '" data-qidx="' + it.idx + '">' +
+            '<label for="' + id + '"><span class="ti-text">' + esc(it.text) + '</span>' +
+            '<span class="ti-cat">' + esc((it.cat.emoji || "📁") + " " + it.cat.title) + (isPinned(it.cat) ? " ⭐" : "") + '</span></label>' +
+          '</li>';
+        });
+        html += '</ul>';
+      }
+    }
+
+    html += execMiniHTML();
+    host.innerHTML = html;
+  }
+
+  // ✈️ 맡긴 일 — 홈에서 "됐나?"를 바로 확인하는 한 줄 요약(최근 2건).
+  function execMiniHTML() {
+    var rows = [];
+    state.categories.forEach(function (cat) {
+      (cat.memos || []).forEach(function (m) {
+        if (!m || m.tag !== "execute" || !m.id) return;
+        rows.push({ m: m, cat: cat, t: Date.parse(m.at || "") || 0 });
+      });
+    });
+    if (!rows.length) return "";
+    rows.sort(function (a, b) { return b.t - a.t; });
+    var cnt = { "대기": 0, "진행": 0, "완료": 0, "실패": 0 };
+    rows.forEach(function (r) { cnt[execStatusOf(r.m).label] += 1; });
+    var bits = [];
+    ["진행", "대기", "완료", "실패"].forEach(function (k) { if (cnt[k]) bits.push(k + " " + cnt[k]); });
+    var html = '<div class="exec-mini"><div class="em-head"><span>✈️ 클피에게 맡긴 일</span><em>' + bits.join(" · ") + '</em></div>';
+    rows.slice(0, 2).forEach(function (r) {
+      var st = execStatusOf(r.m);
+      html += '<div class="em-row">' +
+        '<span class="exec-chip ' + st.cls + '">' + st.label + '</span>' +
+        '<span class="em-text">' + esc(String(r.m.text || "").split("\n")[0]) + '</span>' +
+        '<span class="em-cat">' + esc(r.cat.emoji || "📁") + '</span>' +
+        '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  // 📰 클피가 쌓아 두는 브리핑·뉴스 — 접힌 서랍. 읽지 않아도 되게 최신 1건만 요약.
+  function renderArchiveDrawer() {
+    var host = $("ai-drawer");
+    if (!host) return;
+    var arcs = state.categories.filter(isArchive);
+    if (!arcs.length) { host.innerHTML = ""; host.hidden = true; return; }
+    host.hidden = false;
+    var entries = [];
+    arcs.forEach(function (cat) {
+      (cat.progress || []).forEach(function (p) {
+        if (!p || !p.text) return;
+        var t = Date.parse(String(p.date || "") + "T" + String(p.time || "00:00") + ":00");
+        entries.push({ cat: cat, p: p, t: isNaN(t) ? 0 : t });
+      });
+    });
+    entries.sort(function (a, b) { return b.t - a.t; });
+    var latest = entries[0];
+    var latestTxt = latest ? ((latest.p.tag || "브리핑") + " · " + ((latest.p.date || "").slice(5).replace("-", "/")) + (latest.p.time ? " " + latest.p.time : "")) : "아직 쌓인 기록이 없어요";
+    var html = '<button type="button" class="drawer-head" data-drawer-toggle aria-expanded="' + (homeUi.drawerOpen ? "true" : "false") + '">' +
+      '<span class="dh-ico" aria-hidden="true">📰</span>' +
+      '<span class="dh-text"><b>클피가 쌓아 둔 브리핑 · 뉴스</b><em>' + esc(latestTxt) + ' · 읽지 않아도 됩니다</em></span>' +
+      '<span class="dh-tog">' + (homeUi.drawerOpen ? "접기 ▴" : entries.length + "건 ▾") + '</span></button>';
+    if (homeUi.drawerOpen) {
+      html += '<div class="drawer-body">';
+      if (!entries.length) {
+        html += '<p class="drawer-empty">아직 쌓인 브리핑이 없습니다. 클피가 아침 뉴스·주식 브리핑을 보내면 여기에 날짜별로 쌓입니다.</p>';
+      } else {
+        html += '<p class="drawer-hint">내가 지금 할 행동이 아니라 참고자료예요. 최근 것만 보여 주고 나머지는 아카이브에 둡니다.</p>';
+        entries.slice(0, 3).forEach(function (e) {
+          var head = [e.p.tag, (e.p.date || "").slice(5).replace("-", "/"), e.p.time].filter(Boolean).join(" · ");
+          html += '<button type="button" class="drawer-item" data-archive-open="' + esc(e.cat.id) + '">' +
+            '<span class="di-head">' + esc(head) + '</span>' +
+            '<span class="di-text">' + esc(String(e.p.text || "").split("\n")[0]) + '</span>' +
+            '<span class="di-cat">' + esc((e.cat.emoji || "📁") + " " + e.cat.title) + ' 열기 →</span></button>';
+        });
+      }
+      html += '<div class="drawer-foot">' + arcs.map(function (c) {
+        return '<button type="button" class="drawer-open" data-archive-open="' + esc(c.id) + '">' + esc((c.emoji || "📰") + " " + c.title) + ' 전체 →</button>';
+      }).join("") + '</div></div>';
     }
     host.innerHTML = html;
   }
@@ -539,8 +689,9 @@
   }
 
   function renderFilters() {
-    var counts = { all: state.categories.length, pinned: 0, urgent: 0, active: 0, waiting: 0, done: 0 };
-    state.categories.forEach(function (c) {
+    var counts = { all: 0, pinned: 0, urgent: 0, active: 0, waiting: 0, done: 0 };
+    visibleCats().forEach(function (c) {
+      counts.all++; 
       if (isPinned(c)) counts.pinned++;
       if (c.urgent && c.status !== "done") counts.urgent++;
       if (counts[c.status] != null) counts[c.status]++;
@@ -602,7 +753,7 @@
   }
 
   function renderCards() {
-    var list = sortPinnedFirst(state.categories.filter(function (c) { return matchesFilter(c, ui.filter); }));
+    var list = sortPinnedFirst(visibleCats().filter(function (c) { return matchesFilter(c, ui.filter); }));
     var host = $("cards");
     if (!list.length) {
       host.innerHTML = '<p class="empty">이 필터에 해당하는 카테고리가 없습니다.<br>오른쪽 위 <strong>+ 새 카테고리</strong>로 추가할 수 있어요.</p>';
@@ -616,6 +767,7 @@
     renderTodayLabel();
     renderTodayPanel();
     renderDeadlines();
+    renderArchiveDrawer();
     renderFilters();
     renderCards();
   }
@@ -731,6 +883,11 @@
     if (t === "obsidian") return '<span class="memo-tag-chip obsidian">📝 생활 메모</span>';
     return "";
   }
+  function memoStatusChip(m) {
+    var st = execStatusOf(m);
+    if (!st) return "";
+    return '<span class="exec-chip ' + st.cls + '">' + st.label + '</span>';
+  }
   function memoTime(m) {
     var t = m && m.at ? Date.parse(m.at) : NaN;
     return isNaN(t) ? null : t;
@@ -815,17 +972,18 @@
         (me ? "" : '<span class="memo-av" aria-hidden="true">클</span>') +
         '<div class="note-col"><p class="note-meta">' +
           '<span class="who">' + (me ? "세찬" : "클피") + '</span>' +
-          memoTagChip(m) +
+          memoTagChip(m) + memoStatusChip(m) +
           (it.t != null ? '<time datetime="' + esc(m.at) + '">' + clockLabel(it.t) + '</time>' : "") +
           (me ? '<button type="button" class="note-del" data-memo-del="' + it.i + '" aria-label="메모 삭제">삭제</button>' : "") +
-        '</p><div class="bubble">' + memoText(m.text) + '</div></div></li>';
+        '</p><div class="bubble">' + memoText(m.text) + '</div>' +
+        (m.result ? '<p class="exec-result"><b>결과</b> ' + memoText(m.result) + '</p>' : '') + '</div></li>';
     });
     return html + '</ol>';
   }
 
   function sectionMemos(cat) {
     var items = cat.memos || [];
-    var pending = items.filter(function (m) { return m && m.tag === "execute"; }).length;
+    var pending = items.filter(execOpen).length;
     return '<section class="section" id="sec-memo">' +
       '<div class="section-head"><h2>💬 메모</h2><span class="muted">' + items.length + '개' + (pending ? " · ✈️ " + pending : "") + '</span></div>' +
       '<p class="memo-hint"><b>📝 생활 메모</b>는 밤마다 옵시디언 DB로 정리되고, <b>✈️ 실행 요청</b>은 클피가 처리할 일로 모아 봅니다. 톡방에 ✈️를 보내면 바로 확인해요.</p>' +
@@ -844,7 +1002,7 @@
     var cnt = sec.querySelector(".section-head .muted");
     if (cnt) {
       var memos = cat.memos || [];
-      var pending = memos.filter(function (m) { return m && m.tag === "execute"; }).length;
+      var pending = memos.filter(execOpen).length;
       cnt.textContent = memos.length + "개" + (pending ? " · ✈️ " + pending : "");
     }
     if (!scrollToNew) return;
@@ -1510,8 +1668,7 @@
 
     $("btn-back").addEventListener("click", goBack);
     $("btn-detail-pin").addEventListener("click", function () {
-      cat.pinned = !isPinned(cat);
-      save();
+      if (!setPin(cat, !isPinned(cat))) return;
       toast(cat.pinned ? "⭐ 위로 고정했어요" : "고정을 풀었어요");
       renderDetail();
     });
@@ -1584,13 +1741,16 @@
     if (kind === "memo") {
       var now = new Date();
       memoUi.showAll = true;   // 방금 남긴 메모가 항상 보이도록
-      cat.memos.push({
+      var entry = {
         id: "m" + now.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
         text: text,
         at: now.toISOString(),
         who: "sechan",
         tag: (memoTag === "execute" ? "execute" : "obsidian")
-      });
+      };
+      // ✈️ 실행 요청은 상태·결과 한 줄을 함께 저장한다(클피가 board.sh exec-status로 갱신).
+      if (memoTag === "execute") { entry.status = "대기"; entry.result = ""; entry.statusAt = now.toISOString(); }
+      cat.memos.push(entry);
     } else if (kind === "todo") {
       cat.todos.push({ text: text, done: false });
     } else if (kind === "check") {
@@ -1763,9 +1923,9 @@
       if (pin) {
         var pc = categoryById(pin.getAttribute("data-pin"));
         if (!pc) return;
-        pc.pinned = !isPinned(pc);
-        save();
+        if (!setPin(pc, !isPinned(pc))) return;
         toast(pc.pinned ? "⭐ " + pc.title + " 고정" : "고정을 풀었어요");
+        renderTodayPanel();
         renderFilters();
         renderCards();
         return;
@@ -1797,6 +1957,13 @@
     $("today").addEventListener("change", function (e) {
       var box = e.target.closest("input[data-qcat]");
       if (box) toggleQuick(box);
+    });
+    // 📰 브리핑·뉴스 서랍: 접기/펼치기와 아카이브 열기.
+    $("ai-drawer").addEventListener("click", function (e) {
+      var t = e.target.closest("[data-drawer-toggle]");
+      if (t) { homeUi.drawerOpen = !homeUi.drawerOpen; renderArchiveDrawer(); return; }
+      var b = e.target.closest("[data-archive-open]");
+      if (b) openCat(b.getAttribute("data-archive-open"));
     });
     $("hero").addEventListener("click", function (e) {
       var j = e.target.closest("[data-jump]");
