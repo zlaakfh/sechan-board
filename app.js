@@ -523,7 +523,18 @@
     var pinIds = {};
     pins.forEach(function (c) { pinIds[c.id] = true; });
     var pinTasks = items.filter(function (it) { return pinIds[it.cat.id]; });
-    var shown = pinTasks.slice(0, 3);
+    // 고른 곳마다 한 개씩 먼저 — 한 카테고리가 3칸을 다 차지하지 않게.
+    var shown = [];
+    pins.forEach(function (p) {
+      for (var i = 0; i < pinTasks.length; i++) {
+        if (pinTasks[i].cat.id === p.id) { shown.push(pinTasks[i]); break; }
+      }
+    });
+    if (shown.length < 3) {
+      pinTasks.forEach(function (it) {
+        if (shown.length < 3 && shown.indexOf(it) < 0) shown.push(it);
+      });
+    }
     var shownKeys = {};
     shown.forEach(function (it) { shownKeys[taskKey(it)] = true; });
     var rest = items.filter(function (it) { return !shownKeys[taskKey(it)]; });
@@ -538,7 +549,7 @@
     var pct = total ? Math.round((done / total) * 100) : 0;
 
     var sub = pins.length
-      ? "⭐ 고른 곳 <b>" + pins.length + "</b> / 3 · 오늘 할 일 <b>" + pinTasks.length + "</b>개 · 나머지 <b>" + rest.length + "</b>개는 접힘"
+      ? "⭐ 고른 곳 <b>" + pins.length + "</b>/3 · 고른 곳 미완료 <b>" + pinTasks.length + "</b>개 · 나머지 <b>" + rest.length + "</b>개 접힘"
       : "⭐ 아직 고른 곳이 없어요 · 남은 할 일 <b>" + items.length + "</b>개";
 
     var html = '<div class="today-head">' +
