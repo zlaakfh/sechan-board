@@ -1602,6 +1602,8 @@
     if (kind === "memo") {
       refreshMemos(cat, true);
       toast(memoTag === "execute" ? "✈️ 실행 요청으로 남겼어요" : "📝 생활 메모로 남겼어요");
+      memoTag = "obsidian";   // 다음 메모가 실수로 실행 요청이 되지 않게 기본값으로
+      syncComposerMode();
     } else {
       renderDetail();
       toast("추가했어요");

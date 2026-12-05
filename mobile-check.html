@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>세찬 보드 모바일 확인 (390px)</title>
+<style>
+  html, body { margin: 0; background: #2b2f3a; }
+  body { display: flex; justify-content: center; padding: 10px 0; }
+  iframe { width: 390px; height: 844px; border: 0; background: #fff; border-radius: 12px; }
+</style>
+</head>
+<body>
+<iframe id="phone"></iframe>
+<script>
+  var p = new URLSearchParams(location.search).get("p") || "";
+  document.getElementById("phone").src = "./index.html?check=25" + (p ? "#" + p : "");
+</script>
+</body>
+</html>
