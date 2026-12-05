@@ -1093,3 +1093,8 @@ a.hero-link:hover { text-decoration: none; border-color: color-mix(in srgb, var(
   overflow: hidden;
   line-height: 1.4;
 }
+
+/* 모바일 상단 바 높이(55px)에 맞춘 섹션 바로가기 고정 위치 */
+@media (max-width: 719px) {
+  .section-nav { top: 55px; }
+}
