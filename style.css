@@ -107,7 +107,7 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -.01em; }
 @media (prefers-color-scheme: dark) {
   .lock { background: radial-gradient(1100px 500px at 50% -10%, #23223f 0%, transparent 60%), var(--bg); }
 }
-.lock-inner { width: 100%; max-width: 320px; text-align: center; }
+.lock-inner { width: 100%; max-width: 300px; text-align: center; }
 .lock-mark {
   width: 64px; height: 64px; margin: 0 auto 14px;
   display: grid; place-items: center;
@@ -116,31 +116,39 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -.01em; }
 }
 .lock-title { font-size: 21px; line-height: 1.35; font-weight: 800; }
 .lock-sub { margin: 8px 0 20px; color: var(--text-3); font-size: 13px; }
-.dots { display: flex; justify-content: center; gap: 14px; margin-bottom: 26px; }
+/* iOS 잠금 화면처럼 비었을 때는 테두리만 있는 빈 원 */
+.dots { display: flex; justify-content: center; gap: 24px; margin-bottom: 26px; }
 .dots span {
-  width: 13px; height: 13px; border-radius: 50%;
-  background: var(--bg-soft);
-  border: 1.5px solid var(--line);
-  transition: transform .12s ease, background .12s ease;
+  box-sizing: border-box;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: transparent;
+  border: 1.5px solid var(--line-strong, #cfd4e0);
+  transition: transform .12s ease, background .12s ease, border-color .12s ease;
 }
 .dots span.on { background: var(--accent); border-color: var(--accent); transform: scale(1.12); }
+/* iOS 암호 잠금 화면 비율의 원형 숫자판 (3×74px + 간격 = 약 258×344px) */
 .keypad {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, 74px);
+  justify-content: center;
+  gap: 16px 18px;
 }
 .keypad button {
-  height: 58px;
-  border-radius: 16px;
+  width: 74px; height: 74px;
+  border-radius: 50%;
   border: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  font-size: 21px;
-  font-weight: 600;
-  transition: transform .08s ease, background .15s ease;
+  box-shadow: none;
+  font-size: 26px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform .08s ease, background .15s ease, border-color .12s ease;
 }
-.keypad button:active { transform: scale(.96); background: var(--accent-soft); }
-.keypad .key-ghost { font-size: 16px; color: var(--text-3); background: transparent; box-shadow: none; }
+.keypad button:active { transform: scale(.96); background: var(--accent-soft); border-color: var(--accent); }
+.keypad .key-ghost { font-size: 18px; color: var(--text-3); background: transparent; border-color: transparent; box-shadow: none; }
+.keypad .key-ghost:active { background: transparent; border-color: transparent; color: var(--text-2, var(--text-3)); transform: scale(.92); }
 .lock-error { min-height: 20px; margin: 14px 0 0; font-size: 13px; color: var(--red); }
 .lock.shake .dots { animation: shake .35s; }
 @keyframes shake {
