@@ -1160,8 +1160,9 @@
         var jobs = Array.isArray(g.jobs) ? g.jobs : [];
         var cards = jobs.map(function (j, ji) {
           var meta = [j.location, j.visa].filter(Boolean).join(" · ");
-          var url = safeHref(j.url);
-          var link = url ? '<a class="job482-link" href="' + esc(url) + '" target="_blank" rel="noopener">공고 보기 ↗</a>' : "";
+          var rawUrl = String(j.url || "");
+          var url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
+          var link = url ? '<a class="job482-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">공고 보기 ↗</a>' : "";
           return '<div class="job482-item">' +
             '<div class="job482-top">' +
               '<div class="job482-title"><strong>' + (ji + 1) + '. ' + esc(j.company || "") + '</strong>' +
