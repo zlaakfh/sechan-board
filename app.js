@@ -1139,6 +1139,50 @@
     bindNoteBoxes(cat);
   }
 
+  function jobs482Of(cat) {
+    var arr = cat && Array.isArray(cat.jobs482) ? cat.jobs482 : [];
+    return arr;
+  }
+  function jobs482Count(cat) {
+    return jobs482Of(cat).reduce(function (sum, g) {
+      return sum + (Array.isArray(g.jobs) ? g.jobs.length : 0);
+    }, 0);
+  }
+  function sectionJobs482(cat) {
+    var groups = jobs482Of(cat);
+    if (cat.id !== "ielts" && !groups.length) return "";
+    var total = jobs482Count(cat);
+    var body = "";
+    if (!groups.length) {
+      body = '<p class="empty">아직 누적된 482 공고가 없습니다. 매일 아침 8시 브리핑이 여기에 쌓입니다.</p>';
+    } else {
+      body = groups.map(function (g, gi) {
+        var jobs = Array.isArray(g.jobs) ? g.jobs : [];
+        var cards = jobs.map(function (j, ji) {
+          var meta = [j.location, j.visa].filter(Boolean).join(" · ");
+          var url = safeHref(j.url);
+          var link = url ? '<a class="job482-link" href="' + esc(url) + '" target="_blank" rel="noopener">공고 보기 ↗</a>' : "";
+          return '<div class="job482-item">' +
+            '<div class="job482-top">' +
+              '<div class="job482-title"><strong>' + (ji + 1) + '. ' + esc(j.company || "") + '</strong>' +
+              (j.role ? ' <span class="job482-role">' + esc(j.role) + '</span>' : "") + '</div>' +
+              link +
+            '</div>' +
+            (meta ? '<div class="job482-meta">' + esc(meta) + '</div>' : "") +
+            (j.summary ? '<p class="job482-desc">' + esc(j.summary) + '</p>' : "") +
+          '</div>';
+        }).join("");
+        return '<details class="job482-group"' + (gi === 0 ? " open" : "") + '>' +
+          '<summary class="job482-date">📅 ' + esc(g.date || "") + ' <span>' + jobs.length + '건</span></summary>' +
+          '<div class="job482-list">' + cards + '</div>' +
+        '</details>';
+      }).join("");
+    }
+    return '<section class="section" id="sec-jobs482"><div class="section-head"><h2>💼 482 채용공고</h2>' +
+      '<span class="muted">누적 ' + total + '건 · 매일 08:00 업데이트</span></div>' +
+      body + '</section>';
+  }
+
   /* ---------- 가계부 대시보드 (spending.dashboard) ---------- */
   function dashOf(cat) {
     var d = cat && cat.dashboard;
@@ -1647,6 +1691,7 @@
     nav.push({ id: "sec-report", label: "📊 보고" });
     if (dashOf(cat)) nav.push({ id: "sec-dash", label: "💸 가계부" });
     if (cat.id === "ielts" || cat.wrongNotes) nav.push({ id: "sec-notes", label: "🗂️ 오답노트", count: (notes.sentences.length + notes.words.length) });
+    if (cat.id === "ielts" || (cat.jobs482 && cat.jobs482.length)) nav.push({ id: "sec-jobs482", label: "💼 482 공고", count: jobs482Count(cat) });
     if (cat.hasCharts) nav.push({ id: "sec-charts", label: "📈 주가" });
     if (cat.archive) nav.push({ id: "sec-archive", label: "🗂️ 브리핑", count: (cat.progress || []).length });
     else nav.push({ id: "sec-progress", label: "🚩 진행상황", count: (cat.progress || []).length });
@@ -1668,7 +1713,7 @@
       '</div>' +
       navHTML +
       '<div class="detail-wrap">' +
-        '<div class="detail-col">' + sectionReport(cat) + sectionDashboard(cat) + sectionWrongNotes(cat) +
+        '<div class="detail-col">' + sectionReport(cat) + sectionJobs482(cat) + sectionDashboard(cat) + sectionWrongNotes(cat) +
           sectionCharts(cat) +
           (cat.archive ? sectionArchive(cat) : sectionProgress(cat)) + '</div>' +
         '<div class="detail-col">' + sectionTodos(cat) + sectionChecklist(cat) + sectionMemos(cat) + '</div>' +
